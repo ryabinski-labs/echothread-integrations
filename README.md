@@ -20,8 +20,19 @@ MIT licensed.
 
 ## Dependency security
 
-CI runs `npm audit --audit-level=high` and Dependabot watches npm and GitHub Actions. The root
-`overrides` in `package.json` keep `form-data`, `lodash` and `zod` on patched releases because
-`n8n-workflow` 1.x still resolves vulnerable transitive versions (`npm ls` marks those overrides
-"invalid" for the same reason). Drop an override once the upstream package depends on a fixed version
-by itself.
+CI runs `npm audit --omit=dev --audit-level=high` for the packages users install, and
+`npm audit --audit-level=critical` for the development tree. Dependabot watches npm and GitHub Actions.
+
+The root `overrides` in `package.json` keep transitive packages on patched releases:
+
+- `form-data` and `lodash` for `n8n-workflow`, which exact-pins old versions in every 1.x release.
+- `zod` 4 for the MCP SDK, which is what `@echothread/mcp` ships.
+- `zod` 3.25.76 for `n8n-workflow`. It is a dev/peer dependency (n8n supplies the real copy at
+  runtime) and its code needs the zod 3 API; zod 4 breaks it at startup. The zod advisory
+  GHSA-mrhx-c7xc-m3w5 has no patched 3.x, so `npm audit` reports it as a dev-only high. It is not
+  part of either published package. `zod` 4 for the n8n tree is not an option: `n8n-workflow` 3.x
+  still requires zod 3, and zod 4 crashes it at startup (`z.string().ip` and the old
+  `discriminatedUnion` shape were removed).
+
+`npm ls` marks the n8n overrides "invalid" because they do not satisfy the upstream exact pins. Drop
+an override once the upstream package depends on a fixed version by itself.

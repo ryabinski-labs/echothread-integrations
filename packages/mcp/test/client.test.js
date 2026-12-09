@@ -35,6 +35,14 @@ test('adds query parameters and skips empty ones', async () => {
   assert.equal(url.searchParams.has('cursor'), false)
 })
 
+test('query values are encoded as values, not appended as extra parameters', async () => {
+  const { client, calls } = clientWith(() => json(200, {}))
+  await client.request('GET', '/comments', { query: { since: '2026-01-01T00:00:00Z', cursor: 'a&b=c d' } })
+  const url = new URL(calls[0].url)
+  assert.equal(url.searchParams.get('cursor'), 'a&b=c d')
+  assert.deepEqual([...url.searchParams.keys()].sort(), ['cursor', 'since'])
+})
+
 test('encodes ids so a slash cannot escape the route', async () => {
   const { client, calls } = clientWith(() => json(200, {}))
   await routes.getComment(client, { comment_id: 'a/../b c' })

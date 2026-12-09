@@ -10,7 +10,9 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node: [20, 24]
+        # Node 20 is EOL; n8n-workflow's expression runtime (a dev/peer
+        # dependency) needs Node 22+, so build and test on supported LTS lines.
+        node: [22, 24]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -18,5 +20,10 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      - run: npm audit --audit-level=high
+      # Published packages are what users install, so audit that surface strictly.
+      - run: npm audit --omit=dev --audit-level=high
+      # n8n-workflow is a dev/peer dependency that still resolves zod 3, and
+      # zod has no patched 3.x. Keep failing on critical advisories there
+      # (the n8n-workflow RCE was critical) without failing on that high.
+      - run: npm audit --audit-level=critical
       - run: npm test
