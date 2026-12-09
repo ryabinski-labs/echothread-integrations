@@ -1,7 +1,12 @@
 import type { IDataObject, IExecuteFunctions, INodeExecutionData, INodeType, INodeTypeDescription } from 'n8n-workflow'
+import { NodeOperationError } from 'n8n-workflow'
 import { echoThreadRequest, toNodeError } from './api'
 
 const idPath = (id: string) => encodeURIComponent(id)
+// The menu is not a security boundary: an imported workflow can put any
+// string in `operation`, so every runtime value is checked against this list
+// before it becomes a URL path segment.
+const OPERATIONS = new Set(['approve', 'get', 'reject', 'reply', 'spam'])
 
 export class EchoThread implements INodeType {
   description: INodeTypeDescription = {
@@ -57,7 +62,17 @@ export class EchoThread implements INodeType {
     for (let i = 0; i < items.length; i++) {
       try {
         const op = this.getNodeParameter('operation', i) as string
-        const id = idPath(this.getNodeParameter('commentId', i) as string)
+        if (!OPERATIONS.has(op)) {
+          throw new NodeOperationError(this.getNode(), `Unknown EchoThread operation "${op}"`, {
+            itemIndex: i,
+            description: 'Use one of approve, get, reject, reply or spam.',
+          })
+        }
+        const commentId = this.getNodeParameter('commentId', i) as string
+        if (!commentId) {
+          throw new NodeOperationError(this.getNode(), 'A comment ID is required', { itemIndex: i })
+        }
+        const id = idPath(commentId)
         let res: IDataObject
         if (op === 'get') res = await echoThreadRequest(this, 'GET', `/comments/${id}`)
         else if (op === 'reply') {

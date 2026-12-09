@@ -258,3 +258,67 @@ test('a cursor that never ends fails loudly without moving the cursor', async ()
   assert.equal(state.since, iso(t), 'since is untouched, so no comments are skipped')
   assert.equal(c.calls.length, 1000)
 })
+
+test('a failure on a later page leaves the cursor and seen set untouched', async () => {
+  const t = Date.now() - 60_000
+  const state = { since: iso(t - 1000), seen: {} }
+  const c = ctx({
+    state,
+    respond: (opts) =>
+      opts.qs.cursor
+        ? { statusCode: 500, body: { detail: 'page two failed' } }
+        : ok({ items: [{ id: 'c1', created_at: iso(t), status: 'pending' }], next_cursor: 'p2' }),
+  })
+  await assert.rejects(new EchoThreadTrigger().poll.call(c), /page two failed/)
+  assert.equal(state.since, iso(t - 1000), 'a partial read must not move the cursor')
+  assert.deepEqual(state.seen, {}, 'a partial read must not mark anything as seen')
+  assert.equal(c.calls.length, 2)
+})
+
+test('a missing items field and an empty cursor are an empty poll', async () => {
+  const t = Date.now() - 60_000
+  const state = { since: iso(t), seen: {} }
+  const c = ctx({ state, respond: () => ok({ next_cursor: '' }) })
+  assert.equal(await new EchoThreadTrigger().poll.call(c), null)
+  assert.equal(state.since, iso(t))
+})
+
+test('an operation outside the menu is rejected before any request is made', async () => {
+  const c = ctx({ params: { operation: '../../sites', commentId: 'c1' }, respond: () => ok({ id: 'c1' }) })
+  await assert.rejects(new EchoThread().execute.call(c), /Unknown EchoThread operation/)
+  assert.equal(c.calls.length, 0, 'a forged operation must not become a URL path')
+
+  const soft = ctx({
+    params: { operation: 'delete', commentId: 'c1' },
+    items: [{ json: {} }, { json: {} }],
+    continueOnFail: true,
+    respond: () => ok({ id: 'c1' }),
+  })
+  const [out] = await new EchoThread().execute.call(soft)
+  assert.equal(soft.calls.length, 0)
+  assert.equal(out.length, 2)
+  assert.match(out[0].json.error, /Unknown EchoThread operation/)
+  assert.deepEqual(out.map((i) => i.pairedItem.item), [0, 1])
+})
+
+test('an empty comment id fails the item instead of calling a collection route', async () => {
+  const c = ctx({ params: { operation: 'approve', commentId: '' }, respond: () => ok({ id: 'c1' }) })
+  await assert.rejects(new EchoThread().execute.call(c), /comment ID is required/)
+  assert.equal(c.calls.length, 0)
+})
+
+test('comment ids that collide with Object.prototype are emitted once and survive a JSON round-trip', async () => {
+  const t = Date.now() - 60_000
+  const ids = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'normal']
+  const rows = ids.map((id, i) => ({ id, created_at: iso(t + i * 1000), status: 'pending' }))
+  const state = { since: iso(t - 1000), seen: {} }
+  const api = () => ok({ items: rows, next_cursor: null })
+
+  const first = await new EchoThreadTrigger().poll.call(ctx({ state, respond: api }))
+  assert.deepEqual(first[0].map((i) => i.json.id), ids)
+  assert.equal(Object.keys(state.seen).length, ids.length)
+
+  // n8n persists static data as JSON; parse it back before the next poll.
+  const second = await new EchoThreadTrigger().poll.call(ctx({ state: JSON.parse(JSON.stringify(state)), respond: api }))
+  assert.equal(second, null, 'no id is emitted twice, including prototype-shaped ids')
+})

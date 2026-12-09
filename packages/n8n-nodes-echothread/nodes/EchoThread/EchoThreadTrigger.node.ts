@@ -62,7 +62,10 @@ export class EchoThreadTrigger implements INodeType {
       state.seen = {}
     }
     const since = manual && !state.since ? new Date(now - 7 * 24 * 3600 * 1000).toISOString() : (state.since as string)
-    const seen = state.seen ?? {}
+    // A Map, not a plain object: comment ids come from the API and ids such as
+    // "__proto__", "constructor" or "toString" must not collide with Object's
+    // prototype. It is serialized back to a JSON-safe record at the end.
+    const seen = new Map<string, string>(Object.entries(state.seen ?? {}))
     const statuses = this.getNodeParameter('statuses', []) as string[]
 
     const fresh: IDataObject[] = []
@@ -73,7 +76,7 @@ export class EchoThreadTrigger implements INodeType {
         const res = await echoThreadRequest(this, 'GET', '/comments', cursor ? { since, cursor } : { since })
         for (const c of (res.items as IDataObject[]) ?? []) {
           const id = String(c.id)
-          if (seen[id]) continue
+          if (seen.has(id)) continue
           fresh.push(c)
         }
         cursor = (res.next_cursor as string) || undefined
@@ -98,14 +101,14 @@ export class EchoThreadTrigger implements INodeType {
     // stays in `seen` so it is still emitted only once.
     let newest = Date.parse(since) + OVERLAP_MS
     for (const c of fresh) {
-      seen[String(c.id)] = String(c.created_at)
+      seen.set(String(c.id), String(c.created_at))
       const at = Date.parse(String(c.created_at))
       if (Number.isFinite(at)) newest = Math.max(newest, at)
     }
     const next = new Date(Math.min(newest, now) - OVERLAP_MS)
     if (next.getTime() > Date.parse(since)) state.since = next.toISOString()
-    for (const [id, at] of Object.entries(seen)) if (Date.parse(at) <= Date.parse(state.since as string)) delete seen[id]
-    state.seen = seen
+    for (const [id, at] of seen) if (Date.parse(at) <= Date.parse(state.since as string)) seen.delete(id)
+    state.seen = Object.fromEntries(seen)
 
     const emit = statuses.length ? fresh.filter((c) => statuses.includes(String(c.status))) : fresh
     return emit.length ? [this.helpers.returnJsonArray(emit)] : null
